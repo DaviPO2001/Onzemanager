@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Onze Manager Online</title>
+    <link rel="stylesheet" href="/styles.css?v=20260531-transfer-windows" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="side-panel">
+        <div class="brand">
+          <div class="brand-mark">11</div>
+          <div>
+            <h1>Onze Manager Online</h1>
+            <p>Campeonato local ou online para 1 a 4 tecnicos.</p>
+          </div>
+        </div>
+
+        <section id="homePanel" class="panel">
+          <div id="startMenu" class="start-menu">
+            <div class="start-card">
+              <h2>Onze Manager Online</h2>
+              <p>Escolha como quer jogar.</p>
+              <div class="start-actions" data-start-step="mode">
+                <button class="primary-button" type="button" data-start-mode="local">Modo local</button>
+                <button class="ghost-button" type="button" data-start-mode="online">Modo online</button>
+              </div>
+              <div class="start-actions is-hidden" data-start-step="choice">
+                <button class="primary-button" type="button" data-home-action="new">Novo jogo</button>
+                <button class="ghost-button" type="button" data-home-action="saved">Jogo salvo</button>
+                <button class="ghost-button" type="button" data-home-action="editor">Editor</button>
+                <button class="ghost-button subtle" type="button" data-back-home>Voltar</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="tabs legacy-tabs is-hidden" role="tablist" aria-label="Modo de jogo">
+            <button class="tab is-active" data-mode="local" type="button">Modo local</button>
+            <button class="tab" data-mode="online" type="button">Modo online</button>
+          </div>
+
+          <form id="localForm" class="form-stack initial-config is-hidden">
+            <div class="initial-title">
+              <h2>Onze Manager Online</h2>
+              <strong>Configuracoes iniciais</strong>
+            </div>
+            <div class="config-grid">
+              <section class="config-box leagues-box">
+                <h3>Ligas Nacionais</h3>
+                <table class="config-table">
+                  <thead>
+                    <tr><th>Jogar</th><th>Pais</th><th>Times</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr class="is-selected"><td><input type="checkbox" checked /></td><td>Brasil</td><td>350+</td></tr>
+                    <tr><td><input type="checkbox" /></td><td>Espanha</td><td>46</td></tr>
+                  </tbody>
+                </table>
+                <button class="classic-button config-action" type="button" data-config-notice="As ligas nacionais ja estao configuradas para o Brasileirao A, B, C e D.">configurar</button>
+              </section>
+
+              <section class="config-box states-box">
+                <h3>Estaduais</h3>
+                <table class="config-table compact">
+                  <thead>
+                    <tr><th>Estado</th><th>Times</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr class="is-selected"><td>Acre</td><td>0</td></tr>
+                    <tr><td>Alagoas</td><td>10</td></tr>
+                    <tr><td>Amazonas</td><td>6</td></tr>
+                    <tr><td>Bahia</td><td>11</td></tr>
+                    <tr><td>Ceara</td><td>11</td></tr>
+                  </tbody>
+                </table>
+                <label class="inline-check"><input type="checkbox" /> Jogar estaduais</label>
+                <h3>Regionais</h3>
+                <label class="inline-check"><input type="checkbox" checked /> Jogar regionais</label>
+                <button class="classic-button config-action" type="button" data-config-notice="Estaduais, Copa do Nordeste, Copa Verde, Copa do Brasil e Supercopa ja entram no calendario brasileiro.">configurar</button>
+              </section>
+
+              <section class="config-box international-box">
+                <h3>Competicoes internacionais</h3>
+                <label class="inline-check"><input type="checkbox" checked /> Jogar tacas internacionais de clubes</label>
+                <label class="inline-check"><input type="checkbox" checked /> Jogar competicoes de selecoes</label>
+                <label class="inline-check"><input type="checkbox" checked /> Usar grupos da Copa do Mundo 2022</label>
+                <button class="classic-button config-action" type="button" data-config-notice="Competicoes internacionais ainda nao entram nesta versao local.">Preferencias</button>
+              </section>
+
+              <section class="config-box systems-box">
+                <h3>Sistema de salarios</h3>
+                <div class="radio-row">
+                  <label><input type="radio" name="salarySystem" value="monthly" checked /> Mensal</label>
+                  <label><input type="radio" name="salarySystem" value="weekly" /> Semanal</label>
+                </div>
+                <h3>Sistema de forca dos jogadores</h3>
+                <div class="radio-row">
+                  <label><input type="radio" name="strengthSystem" value="individual" checked /> Individual</label>
+                  <label><input type="radio" name="strengthSystem" value="classic" /> Modo classico</label>
+                </div>
+                <label>
+                  Temporada de inicio
+                  <select name="seasonStart">
+                    <option value="2023">2023</option>
+                    <option value="2026" selected>2026</option>
+                  </select>
+                </label>
+                <label>
+                  Nome do tecnico
+                  <input name="managerName" required maxlength="28" autocomplete="name" placeholder="Seu nome" />
+                </label>
+                <label>
+                  Nome do jogo salvo
+                  <input name="saveName" required maxlength="34" autocomplete="off" placeholder="Ex: Flamengo 2026" />
+                </label>
+                <label>
+                  Velocidade do jogo
+                  <select name="matchSpeed">
+                    <option value="slow">Lento - 1 min (30/30)</option>
+                    <option value="normal">Normal - 40s (20/20)</option>
+                    <option value="fast">Rapido - 30s (15/15)</option>
+                    <option value="ultra" selected>Ultra rapido - 20s (10/10)</option>
+                  </select>
+                </label>
+                <label>
+                  Mudancas de tecnicos
+                  <select name="coachChanges">
+                    <option value="yes" selected>Sim</option>
+                    <option value="no">Nao</option>
+                  </select>
+                </label>
+                <label>
+                  Mercado
+                  <select name="marketMode">
+                    <option value="windows" selected>Usar janelas de transferencia</option>
+                    <option value="free">Mercado livre</option>
+                  </select>
+                </label>
+              </section>
+            </div>
+            <div class="initial-actions">
+              <button class="ghost-button" type="button" data-back-home>Voltar</button>
+              <button class="primary-button" type="submit">Iniciar Jogo &gt;&gt;</button>
+            </div>
+          </form>
+
+          <div id="onlinePanel" class="is-hidden">
+            <div class="online-room-config">
+              <div class="initial-title">
+                <h2>Onze Manager Online</h2>
+                <strong>Modo online</strong>
+                <p>Crie ou entre em uma sala. A escolha do time acontece depois, na mesma tela do modo local.</p>
+              </div>
+              <div class="tabs sub-tabs" role="tablist" aria-label="Modo online">
+                <button class="tab is-active" data-online-tab="host" type="button">Hospedar</button>
+                <button class="tab" data-online-tab="join" type="button">Entrar</button>
+              </div>
+
+              <form id="createForm" class="form-stack">
+                <section class="online-form-box">
+                  <h3>Sala</h3>
+                  <div class="form-row">
+                    <label>
+                      Nome do tecnico
+                      <input name="managerName" required maxlength="28" autocomplete="name" placeholder="Seu nome" />
+                    </label>
+                    <label>
+                      Nome do jogo salvo
+                      <input name="saveName" required maxlength="34" autocomplete="off" placeholder="Ex: Liga de sabado" />
+                    </label>
+                  </div>
+                  <div class="form-row">
+                    <label>
+                      Vagas da sala
+                      <select name="maxPlayers">
+                        <option value="2">2 jogadores</option>
+                        <option value="3">3 jogadores</option>
+                        <option value="4" selected>4 jogadores</option>
+                      </select>
+                    </label>
+                    <div class="muted-status">
+                      Os tempos, velocidade e pausas serao configurados dentro da sala.
+                    </div>
+                  </div>
+                </section>
+
+                <section class="online-form-box">
+                  <h3>Regras online</h3>
+                  <div class="form-row">
+                    <label>
+                      Sala privada
+                      <select name="privateRoom">
+                        <option value="yes" selected>Por codigo</option>
+                        <option value="no">Aberta na rede</option>
+                      </select>
+                    </label>
+                    <div class="muted-status">
+                      As regras finas ficam visiveis para todos no lobby, mas so o dono pode alterar.
+                    </div>
+                  </div>
+                </section>
+
+                <div class="button-row online-main-actions">
+                  <button class="ghost-button" type="button" data-back-home>Voltar</button>
+                  <button class="primary-button" type="submit">Criar sala online</button>
+                </div>
+              </form>
+
+              <form id="joinForm" class="form-stack is-hidden">
+                <section class="online-form-box">
+                  <h3>Entrar em sala</h3>
+                  <label>
+                    Codigo da sala
+                    <input name="roomCode" required maxlength="5" autocomplete="off" placeholder="ABCDE" />
+                  </label>
+                  <label>
+                    Nome do tecnico
+                    <input name="managerName" required maxlength="28" autocomplete="name" placeholder="Seu nome" />
+                  </label>
+                  <button class="ghost-button" type="button" data-back-home>Voltar</button>
+                  <button class="primary-button" type="submit">Entrar na sala</button>
+                </section>
+              </form>
+            </div>
+          </div>
+
+          <div id="resumePanel" class="resume-panel is-hidden"></div>
+        </section>
+
+        <section id="roomSummary" class="panel is-hidden"></section>
+      </aside>
+
+      <section class="main-panel">
+        <nav id="topMenu" class="top-menu is-hidden" aria-label="Menu do jogo">
+          <button type="button" data-menu="agenda"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M8 3v4M16 3v4M4 10h16"></path></svg></span>Agenda</button>
+          <button type="button" data-menu="tabelas"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"></rect><path d="M4 10h16M4 15h16M10 5v14M16 5v14"></path></svg></span>Tabelas</button>
+          <button type="button" data-menu="estadio"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17c2-5 5-8 8-8s6 3 8 8"></path><path d="M6 17h12M8 17v3M16 17v3M10 13h4"></path></svg></span>Estadio</button>
+          <button type="button" data-menu="juniores"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="3"></circle><path d="M6 20c.7-4 2.7-6 6-6s5.3 2 6 6"></path><path d="M16 7h3M17.5 5.5v3"></path></svg></span>Juniores</button>
+          <button type="button" data-menu="times"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 4 4 7l2 4 2-1v10h8V10l2 1 2-4-4-3-2 2h-4L8 4z"></path></svg></span>Times</button>
+          <button type="button" data-menu="procura"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"></circle><path d="m15 15 5 5"></path></svg></span>Procura</button>
+          <button type="button" data-menu="tecnicos"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="3"></circle><path d="M7 21v-3c0-2.7 2-5 5-5s5 2.3 5 5v3"></path><path d="m10 14 2 3 2-3"></path></svg></span>Tecnicos</button>
+          <button type="button" data-menu="historia"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"></circle><path d="M12 7v5l4 2"></path></svg></span>Historia</button>
+          <button type="button" data-menu="opcoes"><span class="menu-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M4.2 7.5l2.6 1.5M17.2 15l2.6 1.5M4.2 16.5 6.8 15M17.2 9l2.6-1.5"></path></svg></span>Opcoes</button>
+        </nav>
+        <header class="topbar">
+          <div>
+            <span id="phaseLabel" class="eyebrow">Sem sala</span>
+            <h2 id="screenTitle">Crie ou entre em um campeonato</h2>
+          </div>
+          <div class="clock" aria-live="polite">
+            <span id="clockValue">--:--</span>
+            <small id="clockLabel">tempo</small>
+          </div>
+        </header>
+
+        <div id="alertRegion" class="alert-region" aria-live="polite"></div>
+        <div id="gameView" class="game-view"></div>
+      </section>
+    </main>
+
+    <template id="swatchTemplate">
+      <span class="swatch"></span>
+    </template>
+
+    <script src="/client.js?v=20260531-transfer-windows" type="module"></script>
+  </body>
+</html>

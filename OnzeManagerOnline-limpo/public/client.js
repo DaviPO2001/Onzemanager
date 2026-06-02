@@ -15,7 +15,9 @@ const clockLabel = document.querySelector("#clockLabel");
 const alertRegion = document.querySelector("#alertRegion");
 
 const storageKey = "onze-manager-online.sessions";
+const savedTacticsStorageKey = "onze-manager-online.saved-tactics";
 let sessions = loadSessions();
+let savedTacticsByTeam = loadSavedTactics();
 let active = sessions.active || null;
 let state = null;
 let pollTimer = null;
@@ -51,6 +53,9 @@ const lineupSlotsByTeam = {};
 const emptyLineupSlotsByTeam = {};
 const lineupFormationByTeam = {};
 const lineupPositionsByTeam = {};
+const lineupBenchByTeam = {};
+const lineupPlanByTeam = {};
+const lineupPenaltyTakerByTeam = {};
 const setupDivisionTeams = {};
 const selectedJobCompetitionGoals = {};
 
@@ -207,7 +212,8 @@ localForm.addEventListener("submit", async (event) => {
     salarySystem: form.get("salarySystem"),
     strengthSystem: form.get("strengthSystem"),
     coachChanges: form.get("coachChanges"),
-    marketMode: form.get("marketMode")
+    marketMode: form.get("marketMode"),
+    transferWindowCount: Number(form.get("transferWindowCount") || 3)
   });
 });
 
@@ -236,6 +242,7 @@ joinForm.addEventListener("submit", async (event) => {
 
 renderResumePanel();
 renderEmpty();
+bindTransferWindowCountToggle(document);
 
 async function requestAndEnter(url, payload) {
   try {
@@ -532,6 +539,25 @@ function renderEmpty() {
   `;
 }
 
+function bindTransferWindowCountToggle(scope = document) {
+  const marketSelect = scope.querySelector("[name='marketMode']");
+  const countField = scope.querySelector("[data-transfer-window-count]");
+  if (!marketSelect || !countField) {
+    return;
+  }
+  const countInput = countField.querySelector("input");
+  const update = () => {
+    const hidden = marketSelect.value === "free";
+    countField.hidden = hidden;
+    countField.classList.toggle("is-hidden", hidden);
+    if (countInput) {
+      countInput.disabled = hidden;
+    }
+  };
+  marketSelect.addEventListener("change", update);
+  update();
+}
+
 function renderRoomSummary() {
   const viewerIsHost = state.viewer?.id === state.hostManagerId;
   const local = isLocalCareer();
@@ -747,10 +773,12 @@ function onlineSettingsSummary() {
         <small>Paradas</small>
         <strong>${Number(settings.pauseCount || 3)}</strong>
       </span>
-      <span>
-        <small>Janelas</small>
-        <strong>${Number(settings.transferWindowCount || 4)}</strong>
-      </span>
+      ${settings.marketMode === "free" ? "" : `
+        <span>
+          <small>Janelas</small>
+          <strong>${Number(settings.transferWindowCount || 3)}</strong>
+        </span>
+      `}
       <span>
         <small>Velocidade</small>
         <strong>${escapeHtml(matchSpeedLabel(settings.matchSpeed))}</strong>
@@ -1523,12 +1551,15 @@ function renderClassicLineup() {
   const slots = lineupSlots(team);
   const selected = new Set(slots.filter(Boolean));
   const reserves = team.squad.filter((player) => !selected.has(player.id));
+  const benchPlayers = orderedBenchPlayers(team, reserves);
   const inMatchEdit = state.phase === "live" || state.phase === "halftime";
   const relatedBench = new Set(inMatchEdit ? (state.viewer?.matchBench || []) : []);
   const availablePlayers = inMatchEdit
     ? team.squad.filter((player) => selected.has(player.id) || relatedBench.has(player.id))
     : team.squad;
   const formation = lineupFormation(team);
+  const pendingPlan = lineupPlanByTeam[team.id] || state.viewer?.halftimePlan || state.viewer?.plan || {};
+  const selectedPenaltyTakerId = lineupPenaltyTakerByTeam[team.id] || state.viewer?.penaltyTakerId || "";
   const match = userMatch(state.currentFixture);
   const opponent = opponentForMatch(match);
 
@@ -1556,7 +1587,7 @@ function renderClassicLineup() {
       <div class="lineup-right-panel">
         <div class="bench-area">
           <h3>Banco de reservas</h3>
-          <div class="shirt-row">${reserves.slice(0, 11).map((player) => playerDragCard(player, "reserve")).join("")}</div>
+          <div class="shirt-row">${benchPlayers.map((player) => playerDragCard(player, "reserve")).join("")}</div>
         </div>
         <fieldset class="available-area lineup-field">
           <legend>Jogadores disponiveis</legend>
@@ -1567,14 +1598,14 @@ function renderClassicLineup() {
         </fieldset>
         <div class="tactics-strip">
           ${classicSelect("formation", "Formacao", labels.formation, formation)}
-          ${classicSelect("style", "Estilo de jogo", labels.style, "possession")}
-          ${classicSelect("focus", "Marcacao", labels.focus, "balance")}
-          ${penaltyTakerSelect(team, slots)}
+          ${classicSelect("style", "Estilo de jogo", labels.style, pendingPlan.style || "possession")}
+          ${classicSelect("focus", "Marcacao", labels.focus, pendingPlan.focus || "balance")}
+          ${penaltyTakerSelect(team, slots, selectedPenaltyTakerId)}
           <label>
             Intensidade
-            <input type="range" name="intensity" min="1" max="5" step="1" value="3" />
+            <input type="range" name="intensity" min="1" max="5" step="1" value="${Number(pendingPlan.intensity || 3)}" />
           </label>
-          <button class="classic-button" type="button" data-auto-lineup>taticas salvas</button>
+          <button class="classic-button" type="button" data-open-saved-tactics>taticas salvas</button>
           <button class="classic-button" type="button" data-open-team>&lt;&lt; Voltar ao time</button>
           <button class="classic-button" type="submit">${planningSubmitLabel()}</button>
         </div>
@@ -1587,18 +1618,25 @@ function renderClassicLineup() {
     localScreen = "team";
     render();
   });
-  gameView.querySelector("[data-auto-lineup]")?.addEventListener("click", () => {
-    clearLineupEmptySlots(team.id);
-    lineupSlotsByTeam[team.id] = team.squad.slice(0, 11).map((player) => player.id);
-    resetLineupPositions(team, lineupSlotsByTeam[team.id], lineupFormation(team));
-    renderClassicLineup();
-  });
+  gameView.querySelector("[data-open-saved-tactics]")?.addEventListener("click", () => openSavedTacticsDialog(team));
   gameView.querySelector("[name='formation']")?.addEventListener("change", (event) => {
+    lineupPlanByTeam[team.id] = {
+      ...currentLineupPlanFromForm(team),
+      formation: event.currentTarget.value
+    };
     clearLineupEmptySlots(team.id);
     lineupFormationByTeam[team.id] = event.currentTarget.value;
-    lineupSlotsByTeam[team.id] = preferredLineup(team, event.currentTarget.value, lineupSlots(team));
+    lineupSlotsByTeam[team.id] = preferredLineup(team, event.currentTarget.value);
     resetLineupPositions(team, lineupSlotsByTeam[team.id], event.currentTarget.value);
     renderClassicLineup();
+  });
+  ["style", "focus", "intensity"].forEach((name) => {
+    gameView.querySelector(`[name='${name}']`)?.addEventListener("change", () => {
+      lineupPlanByTeam[team.id] = currentLineupPlanFromForm(team);
+    });
+  });
+  gameView.querySelector("[name='penaltyTakerId']")?.addEventListener("change", (event) => {
+    lineupPenaltyTakerByTeam[team.id] = event.currentTarget.value;
   });
   gameView.querySelector("#planForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1627,11 +1665,241 @@ function renderClassicLineup() {
   });
 }
 
-function penaltyTakerSelect(team, slots) {
+function orderedBenchPlayers(team, reserves = []) {
+  const preferredIds = Array.isArray(lineupBenchByTeam[team?.id]) ? lineupBenchByTeam[team.id] : [];
+  if (!preferredIds.length) {
+    return reserves.slice(0, 11);
+  }
+  const byId = new Map(reserves.map((player) => [player.id, player]));
+  const seen = new Set();
+  const ordered = [];
+  for (const id of preferredIds) {
+    const player = byId.get(id);
+    if (player && !seen.has(player.id)) {
+      seen.add(player.id);
+      ordered.push(player);
+    }
+  }
+  for (const player of reserves) {
+    if (!seen.has(player.id)) {
+      seen.add(player.id);
+      ordered.push(player);
+    }
+  }
+  return ordered.slice(0, 11);
+}
+
+function currentLineupPlanFromForm(team) {
+  const form = gameView.querySelector("#planForm");
+  if (!form) {
+    return lineupPlanByTeam[team?.id] || {};
+  }
+  const data = new FormData(form);
+  return {
+    formation: data.get("formation") || lineupFormation(team),
+    style: data.get("style") || "possession",
+    focus: data.get("focus") || "balance",
+    intensity: Number(data.get("intensity") || 3)
+  };
+}
+
+function openSavedTacticsDialog(team) {
+  gameView.querySelector("[data-saved-tactics-modal]")?.remove();
+  gameView.insertAdjacentHTML("beforeend", savedTacticsDialog(team));
+  const modal = gameView.querySelector("[data-saved-tactics-modal]");
+  bindSavedTacticsDialog(modal, team);
+}
+
+function savedTacticsDialog(team) {
+  const tactics = savedTacticsForTeam(team.id);
+  const options = tactics.length
+    ? tactics.map((tactic) => `
+        <option value="${escapeAttr(tactic.id)}">
+          ${escapeHtml(tactic.name)} (${escapeHtml(tacticFormationLabel(tactic.formation))})
+        </option>
+      `).join("")
+    : `<option value="">Nenhuma tatica salva</option>`;
+  return `
+    <div class="saved-tactics-stage" data-saved-tactics-modal>
+      <section class="saved-tactics-dialog">
+        <div class="saved-tactics-title">
+          <strong>Taticas salvas</strong>
+          <button class="window-close" type="button" data-close-saved-tactics>X</button>
+        </div>
+        <div class="saved-tactics-body">
+          <label>
+            <span>Taticas salvas:</span>
+            <select data-saved-tactics-select ${tactics.length ? "" : "disabled"}>
+              ${options}
+            </select>
+          </label>
+          <div class="saved-tactics-actions">
+            <button class="classic-button" type="button" data-load-saved-tactic ${tactics.length ? "" : "disabled"}>Carregar</button>
+            <button class="classic-button" type="button" data-delete-saved-tactic ${tactics.length ? "" : "disabled"}>Apagar</button>
+          </div>
+          <div class="saved-tactics-separator"></div>
+          <label>
+            <span>Nome:</span>
+            <input type="text" data-saved-tactic-name maxlength="32" placeholder="Nome da tatica" />
+          </label>
+          <button class="classic-button save-current-tactic" type="button" data-save-current-tactic>salvar</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function bindSavedTacticsDialog(modal, team) {
+  if (!modal) {
+    return;
+  }
+  const close = () => modal.remove();
+  modal.querySelector("[data-close-saved-tactics]")?.addEventListener("click", close);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) {
+      close();
+    }
+  });
+  modal.querySelector("[data-save-current-tactic]")?.addEventListener("click", () => {
+    const input = modal.querySelector("[data-saved-tactic-name]");
+    const name = input?.value.trim();
+    if (!name) {
+      showError("Digite um nome para salvar a tatica.");
+      return;
+    }
+    const list = savedTacticsForTeam(team.id);
+    const existingIndex = list.findIndex((tactic) => tactic.name.toLowerCase() === name.toLowerCase());
+    const existing = existingIndex >= 0 ? list[existingIndex] : null;
+    const tactic = buildCurrentSavedTactic(team, name, existing?.id);
+    if (existingIndex >= 0) {
+      list[existingIndex] = tactic;
+    } else {
+      list.push(tactic);
+    }
+    persistSavedTactics();
+    showNotice(`Tatica "${name}" salva.`);
+    openSavedTacticsDialog(team);
+  });
+  modal.querySelector("[data-load-saved-tactic]")?.addEventListener("click", () => {
+    const tactic = selectedSavedTactic(team, modal);
+    if (!tactic) {
+      showError("Escolha uma tatica salva para carregar.");
+      return;
+    }
+    applySavedTactic(team, tactic);
+    close();
+    showNotice(`Tatica "${tactic.name}" carregada.`);
+    renderClassicLineup();
+  });
+  modal.querySelector("[data-delete-saved-tactic]")?.addEventListener("click", () => {
+    const tactic = selectedSavedTactic(team, modal);
+    if (!tactic) {
+      showError("Escolha uma tatica salva para apagar.");
+      return;
+    }
+    savedTacticsByTeam[team.id] = savedTacticsForTeam(team.id).filter((item) => item.id !== tactic.id);
+    persistSavedTactics();
+    showNotice(`Tatica "${tactic.name}" apagada.`);
+    openSavedTacticsDialog(team);
+  });
+}
+
+function selectedSavedTactic(team, modal) {
+  const selectedId = modal.querySelector("[data-saved-tactics-select]")?.value;
+  return savedTacticsForTeam(team.id).find((tactic) => tactic.id === selectedId) || null;
+}
+
+function savedTacticsForTeam(teamId) {
+  if (!Array.isArray(savedTacticsByTeam[teamId])) {
+    savedTacticsByTeam[teamId] = [];
+  }
+  return savedTacticsByTeam[teamId];
+}
+
+function buildCurrentSavedTactic(team, name, existingId = "") {
+  const form = gameView.querySelector("#planForm");
+  const data = form ? new FormData(form) : new FormData();
+  const formation = data.get("formation") || lineupFormation(team);
+  const lineup = lineupSlots(team).filter(Boolean);
+  const selected = new Set(lineup);
+  const reserves = team.squad.filter((player) => !selected.has(player.id));
+  const positions = currentLineupPositions(team, lineup, formation);
+  return {
+    id: existingId || `tatica-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name,
+    formation,
+    style: data.get("style") || "possession",
+    focus: data.get("focus") || "balance",
+    intensity: Number(data.get("intensity") || 3),
+    penaltyTakerId: data.get("penaltyTakerId") || "",
+    lineup,
+    bench: orderedBenchPlayers(team, reserves).map((player) => player.id),
+    positions: Object.fromEntries(Object.entries(positions).map(([playerId, point]) => [
+      playerId,
+      { x: point.x, y: point.y }
+    ])),
+    savedAt: Date.now()
+  };
+}
+
+function applySavedTactic(team, tactic) {
+  const validIds = new Set(team.squad.filter(clientPlayerAvailable).map((player) => player.id));
+  const formation = tactic.formation || "433";
+  const next = [];
+  for (const id of Array.isArray(tactic.lineup) ? tactic.lineup : []) {
+    if (validIds.has(id) && !next.includes(id)) {
+      next.push(id);
+    }
+  }
+  for (const id of preferredLineup(team, formation, next)) {
+    if (next.length >= 11) {
+      break;
+    }
+    if (validIds.has(id) && !next.includes(id)) {
+      next.push(id);
+    }
+  }
+  while (next.length < 11) {
+    next.push(null);
+  }
+
+  clearLineupEmptySlots(team.id);
+  lineupFormationByTeam[team.id] = formation;
+  lineupSlotsByTeam[team.id] = next.slice(0, 11);
+  lineupPlanByTeam[team.id] = {
+    formation,
+    style: tactic.style || "possession",
+    focus: tactic.focus || "balance",
+    intensity: Number(tactic.intensity || 3)
+  };
+  const starterIds = new Set(lineupSlotsByTeam[team.id].filter(Boolean));
+  lineupBenchByTeam[team.id] = [...new Set(Array.isArray(tactic.bench) ? tactic.bench : [])]
+    .filter((id) => validIds.has(id) && !starterIds.has(id))
+    .slice(0, 11);
+  lineupPenaltyTakerByTeam[team.id] = tactic.penaltyTakerId || "";
+  const savedPositions = normalizeClientLineupPositions(tactic.positions);
+  const nextPositions = {};
+  for (const playerId of starterIds) {
+    const player = team.squad.find((item) => item.id === playerId);
+    const point = savedPositions[playerId];
+    if (point) {
+      nextPositions[playerId] = normalizePitchPosition(player, point.x, point.y);
+    }
+  }
+  lineupPositionsByTeam[team.id] = nextPositions;
+  currentLineupPositions(team, lineupSlotsByTeam[team.id], formation);
+}
+
+function tacticFormationLabel(formation) {
+  return labels.formation[formation] || formation || "sem formacao";
+}
+
+function penaltyTakerSelect(team, slots, selectedPenaltyId = "") {
   const starters = slots
     .map((id) => team.squad.find((player) => player.id === id))
     .filter(Boolean);
-  const defaultId = state.viewer?.penaltyTakerId || starters
+  const hasSelected = selectedPenaltyId && starters.some((player) => player.id === selectedPenaltyId);
+  const defaultId = hasSelected ? selectedPenaltyId : state.viewer?.penaltyTakerId || starters
     .filter((player) => ["ATA", "PD", "PE", "MEI", "MC"].includes(player.position))
     .sort((a, b) => b.quality - a.quality)[0]?.id || starters[0]?.id || "";
   return `
@@ -2997,6 +3265,10 @@ function renderOptionsWindow() {
             ${optionSelect("coachChanges", "Mudancas de tecnicos", { yes: "Sim", no: "Nao" }, settings.coachChanges || "yes")}
             ${optionSelect("halftimeWindow", "Janela de substituicao no intervalo", { yes: "Sim", no: "Nao" }, settings.halftimeWindow || "yes")}
             ${optionSelect("marketMode", "Mercado", { windows: "Usar janelas de transferencia", free: "Mercado livre" }, settings.marketMode || "windows")}
+            <label class="option-field option-number" data-transfer-window-count>
+              <span>Janelas de transferencia por temporada</span>
+              <input type="number" name="transferWindowCount" min="1" max="8" step="1" value="${Number(settings.transferWindowCount || 3)}" />
+            </label>
             ${optionSelect("contractWarning", "Aviso de termino de contrato", { no: "Nao", yes: "Sim" }, settings.contractWarning || "no")}
             ${optionCheck("auction", "Ver leilao de jogadores", optionEnabled(settings.auction, true))}
             ${optionCheck("contracts", "Atualizar automaticamente contratos encerrados", optionEnabled(settings.contracts, true))}
@@ -3043,6 +3315,7 @@ function renderOptionsWindow() {
       </form>
     </section>
   `;
+  bindTransferWindowCountToggle(gameView);
   gameView.querySelector("[data-options-form]")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!canSaveSettings) {
@@ -3064,6 +3337,7 @@ function renderOptionsWindow() {
       coachChanges: form.get("coachChanges"),
       halftimeWindow: form.get("halftimeWindow"),
       marketMode: form.get("marketMode"),
+      transferWindowCount: Number(form.get("transferWindowCount") || 3),
       contractWarning: form.get("contractWarning"),
       auction: checkedOption(form, "auction"),
       contracts: checkedOption(form, "contracts"),
@@ -3238,6 +3512,9 @@ function renderLiveMatch() {
   } else if (state.phase === "halftime") {
     liveInspectionMatchIndex = userMatch(live)?.matchIndex ?? live.matches[0]?.matchIndex ?? 0;
     liveInspectionMode = "halftime";
+  } else if (state.phase === "live" && liveInspectionMode !== "inspect") {
+    liveInspectionMatchIndex = null;
+    liveInspectionMode = "inspect";
   }
   const overlayMatch = liveInspectionMatchIndex !== null
     ? live.matches.find((match) => Number(match.matchIndex) === Number(liveInspectionMatchIndex))
@@ -3316,11 +3593,13 @@ function liveMatchOverlay(match, live, mode = "inspect") {
   const userGame = match.homeTeamId === state.viewer?.teamId || match.awayTeamId === state.viewer?.teamId;
   const livePauseMode = mode === "adjust" && live.paused;
   const halftimeMode = mode === "halftime";
+  const halftimeReady = Boolean(state.viewer?.adjustReady);
   const pauseReady = Boolean(state.viewer?.livePauseReady);
   const pauseEditing = Boolean(state.viewer?.livePauseEditing);
   const pauseRemainingMs = Math.max(0, Number(state.viewer?.tacticalPauseRemainingMs || 0));
   const pauseTotalMs = Math.max(1, Number(state.viewer?.tacticalPauseTotalMs || 30000));
   const canEditLivePause = userGame && livePauseMode && (localCareer || (!pauseReady && pauseEditing && pauseRemainingMs > 0));
+  const canEditHalftime = userGame && halftimeMode && (localCareer || !halftimeReady);
   const ownTeam = match.homeTeamId === state.viewer?.teamId ? homeTeam : awayTeam;
   const ownManager = userGame ? (state.viewer || managerForTeam(ownTeam?.id)) : null;
   const currentLineup = matchLineupPlayers(ownTeam, ownManager);
@@ -3328,15 +3607,15 @@ function liveMatchOverlay(match, live, mode = "inspect") {
   const remainingSubs = Math.max(0, Number(ownManager?.maxSubstitutions || 5) - Number(ownManager?.substitutionsUsed || 0));
   const remainingWindows = Math.max(0, Number(ownManager?.maxSubstitutionWindows || 3) - Number(ownManager?.substitutionWindowsUsed || 0));
   const canStartLiveEdit = !localCareer && userGame && livePauseMode && pauseReady && pauseRemainingMs > 0 && remainingWindows > 0;
-  const canAdjust = userGame && (mode === "halftime" || canEditLivePause);
+  const canAdjust = userGame && (canEditHalftime || canEditLivePause);
   const title = mode === "inspect"
     ? "Escalacoes da partida"
-    : mode === "halftime"
-      ? "Intervalo - ajustes do seu jogo"
+    : halftimeMode
+      ? (!localCareer && halftimeReady ? "Intervalo - pronto" : "Intervalo - ajustes do seu jogo")
       : pauseReady
         ? "Parada do jogo - pronto"
         : "Parada no seu jogo";
-  const canSubmitAdjustments = canAdjust && (mode === "halftime" || canEditLivePause);
+  const canSubmitAdjustments = canAdjust && (canEditHalftime || canEditLivePause);
   const pausePercent = Math.max(0, Math.min(100, Math.round((pauseRemainingMs / pauseTotalMs) * 100)));
   const formId = `live-adjust-${Number(match.matchIndex || 0)}-${mode}`;
   const pauseClock = livePauseMode && userGame && !localCareer ? `
@@ -3367,11 +3646,15 @@ function liveMatchOverlay(match, live, mode = "inspect") {
             <strong>${escapeHtml(title)}</strong>
             <span>${live.matchMinute}' - ${escapeHtml(live.period)} | ${escapeHtml(homeTeam?.shortName || "")} ${match.homeGoalsNow} x ${match.awayGoalsNow} ${escapeHtml(awayTeam?.shortName || "")}</span>
           </div>
-          ${mode === "halftime" && canAdjust
-            ? `<button class="classic-button" type="submit" form="${escapeAttr(formId)}" ${canSubmitAdjustments ? "" : "disabled"}>${escapeHtml(confirmLabel)}</button>`
+          ${halftimeMode && userGame
+            ? canAdjust
+              ? `<button class="classic-button ready-action" type="submit" form="${escapeAttr(formId)}" ${canSubmitAdjustments ? "" : "disabled"}>${escapeHtml(confirmLabel)}</button>`
+              : !localCareer && halftimeReady
+                ? `<button class="classic-button ready-action is-ready" type="button" disabled>Pronto</button>`
+                : ""
             : livePauseMode
             ? canAdjust
-              ? `<button class="classic-button" type="submit" form="${escapeAttr(formId)}" ${canSubmitAdjustments ? "" : "disabled"}>${escapeHtml(confirmLabel)}</button>`
+              ? `<button class="classic-button ready-action" type="submit" form="${escapeAttr(formId)}" ${canSubmitAdjustments ? "" : "disabled"}>${escapeHtml(confirmLabel)}</button>`
               : ""
             : `<button class="classic-button" type="button" data-close-live-modal>${canAdjust ? "Retomar" : "X"}</button>`}
         </div>
@@ -3382,23 +3665,34 @@ function liveMatchOverlay(match, live, mode = "inspect") {
           ${teamMark(awayTeam, 48)}
         </div>
         <div class="live-modal-body">
-          <div class="live-lineup-card">
-            <h4>${escapeHtml(homeTeam?.shortName || homeTeam?.name || "Casa")}</h4>
-            ${lineupInspectionList(homeTeam, homeManager)}
-          </div>
-          <div class="live-lineup-card">
-            <h4>${escapeHtml(awayTeam?.shortName || awayTeam?.name || "Fora")}</h4>
-            ${lineupInspectionList(awayTeam, awayManager)}
-          </div>
+          ${!canAdjust ? `
+            <div class="live-lineup-card">
+              <h4>${escapeHtml(homeTeam?.shortName || homeTeam?.name || "Casa")}</h4>
+              ${lineupInspectionList(homeTeam, homeManager)}
+            </div>
+            <div class="live-lineup-card">
+              <h4>${escapeHtml(awayTeam?.shortName || awayTeam?.name || "Fora")}</h4>
+              ${lineupInspectionList(awayTeam, awayManager)}
+            </div>
+          ` : ""}
           ${!localCareer && livePauseMode && userGame && !canEditLivePause ? `
-            <div class="live-pause-ready-panel">
+            <div class="live-pause-ready-panel ${pauseReady ? "is-ready" : ""}">
               <strong>${pauseReady ? "Voce esta pronto." : "Seu tempo acabou."}</strong>
               <p>${pauseReady
                 ? "A partida volta quando todos estiverem prontos ou sem tempo. Para mexer, remova o pronto e seu relogio comeca a contar."
                 : "Nao ha tempo de pausa disponivel para novas alteracoes nesta partida."}</p>
               <div class="live-pause-actions">
                 <button class="classic-button" type="button" data-live-ready="edit" ${canStartLiveEdit ? "" : "disabled"}>Editar</button>
-                <button class="classic-button" type="button" data-live-ready="ready">Pronto</button>
+                <button class="classic-button ready-action ${pauseReady ? "is-ready" : ""}" type="button" data-live-ready="ready" ${pauseReady ? "disabled" : ""}>Pronto</button>
+              </div>
+            </div>
+          ` : ""}
+          ${!localCareer && halftimeMode && userGame && halftimeReady ? `
+            <div class="live-pause-ready-panel is-ready">
+              <strong>Voce esta pronto no intervalo.</strong>
+              <p>A partida volta automaticamente quando todos os tecnicos estiverem prontos ou quando o tempo terminar.</p>
+              <div class="live-pause-actions">
+                <button class="classic-button ready-action is-ready" type="button" disabled>Pronto</button>
               </div>
             </div>
           ` : ""}
@@ -3410,6 +3704,7 @@ function liveMatchOverlay(match, live, mode = "inspect") {
                 ${!localCareer && livePauseMode ? `<span>Tempo: <strong data-live-pause-clock-inline>${formatLivePauseTime(pauseRemainingMs)}</strong></span>` : ""}
                 ${!localCareer && halftimeMode ? `<span>Tempo: <strong data-phase-clock>${formatSeconds(Math.ceil(phaseRemainingMs / 1000))}</strong></span>` : ""}
               </div>
+              ${liveAdjustmentBoard(ownTeam, ownManager, currentLineup, bench)}
               <div class="substitution-grid">
                 ${substitutionRows(currentLineup, bench, remainingSubs)}
               </div>
@@ -3425,11 +3720,11 @@ function liveMatchOverlay(match, live, mode = "inspect") {
               </div>
               <p class="live-adjust-note">So os titulares em campo e o banco relacionado antes da partida podem ser usados aqui.</p>
               <div class="live-pause-actions">
-                ${!localCareer && livePauseMode ? `<button class="classic-button" type="button" data-live-ready="ready">Pronto sem alterar</button>` : ""}
-                <button class="classic-button" type="submit" ${canSubmitAdjustments ? "" : "disabled"}>${escapeHtml(confirmLabel)}</button>
+                ${!localCareer && livePauseMode ? `<button class="classic-button ready-action" type="button" data-live-ready="ready">Pronto sem alterar</button>` : ""}
+                <button class="classic-button ready-action" type="submit" ${canSubmitAdjustments ? "" : "disabled"}>${escapeHtml(confirmLabel)}</button>
               </div>
             </form>
-          ` : !livePauseMode ? `
+          ` : !livePauseMode && !(halftimeMode && userGame && halftimeReady) ? `
             <div class="live-inspect-note">Visualizacao apenas. O tempo continua correndo para jogos que nao sao do seu time.</div>
           ` : ""}
         </div>
@@ -3447,9 +3742,22 @@ function bindLiveOverlay(live) {
   gameView.querySelectorAll("[data-live-ready]").forEach((button) => {
     button.addEventListener("click", async () => {
       const wantsEdit = button.dataset.liveReady === "edit";
+      button.disabled = true;
+      button.classList.add("is-pending");
+      if (!wantsEdit) {
+        button.classList.add("is-ready");
+        button.textContent = "Pronto";
+      }
       const ok = await postAction("live-ready", { ready: !wantsEdit });
       if (ok) {
-        liveInspectionMode = "adjust";
+        liveInspectionMode = wantsEdit ? "adjust" : liveInspectionMode;
+        render();
+      } else {
+        button.disabled = false;
+        button.classList.remove("is-pending");
+        if (!wantsEdit) {
+          button.classList.remove("is-ready");
+        }
       }
     });
   });
@@ -3472,6 +3780,7 @@ function bindLiveOverlay(live) {
     const action = formElement.dataset.liveAdjustMode === "halftime" ? "halftime" : "live-adjust";
     const ok = await postAction(action, {
       substitutions,
+      lineupPositions: liveLineupPositionsFromForm(form),
       plan: {
         formation: form.get("formation"),
         style: form.get("style"),
@@ -3481,11 +3790,17 @@ function bindLiveOverlay(live) {
       penaltyTakerId: form.get("penaltyTakerId")
     });
     if (ok) {
+      if (action === "halftime" && !isLocalCareer()) {
+        liveInspectionMode = "halftime";
+        render();
+        return;
+      }
       liveInspectionMatchIndex = null;
       liveInspectionMode = "inspect";
       render();
     }
   });
+  bindLiveAdjustmentBoard(gameView.querySelector("[data-live-adjust-form]"));
 }
 
 function liveSubstitutionsFromForm(form) {
@@ -3504,6 +3819,15 @@ function liveSubstitutionsFromForm(form) {
     substitutions.push({ outId, inId });
   });
   return substitutions;
+}
+
+function liveLineupPositionsFromForm(form) {
+  const raw = String(form.get("lineupPositions") || "{}");
+  try {
+    return normalizeClientLineupPositions(JSON.parse(raw));
+  } catch {
+    return {};
+  }
 }
 
 function substitutionRows(lineup, bench, remainingSubs) {
@@ -3528,6 +3852,229 @@ function substitutionRows(lineup, bench, remainingSubs) {
       </label>
     </div>
   `).join("");
+}
+
+function liveAdjustmentBoard(team, manager, lineup, bench) {
+  if (!team || !lineup.length) {
+    return "";
+  }
+  const formation = manager?.halftimePlan?.formation || manager?.plan?.formation || "433";
+  const layout = formationSlots(formation);
+  const savedPositions = normalizeClientLineupPositions(manager?.lineupPositions || state.viewer?.lineupPositions);
+  const livePositions = {};
+  const playerNodes = lineup.map((player, index) => {
+    const fallback = layout[index] || ["M", 50, 50];
+    const saved = savedPositions[player.id];
+    const position = normalizePitchPosition(player, saved?.x ?? fallback[1], saved?.y ?? fallback[2]);
+    livePositions[player.id] = position;
+    const outOfPosition = playerOutOfPitchZone(player, position);
+    return `
+      <button class="live-field-player ${outOfPosition ? "is-out-of-position" : ""}" type="button" style="--x:${position.x}%;--y:${position.y}%" data-live-out-id="${escapeAttr(player.id)}" data-live-player-position="${escapeAttr(player.position)}" data-live-pitch-player draggable="${player.position === "GOL" ? "false" : "true"}" title="${escapeAttr(player.name)}">
+        ${playerShirt(player, true)}
+        <span>${escapeHtml(player.name.split(" ").slice(0, 2).join(" "))}</span>
+        <small>F:${Number(player.quality || 0)} ${energyInline(player.fitness)}</small>
+      </button>
+    `;
+  }).join("");
+  const reserveNodes = bench.map((player) => `
+    <button class="live-reserve-player" type="button" data-live-in-id="${escapeAttr(player.id)}" title="${escapeAttr(player.name)}">
+      ${playerShirt(player, false)}
+      <span>${escapeHtml(player.name.split(" ").slice(0, 2).join(" "))}</span>
+      <small>${playerRole(player.position)} F:${Number(player.quality || 0)} ${energyInline(player.fitness)}</small>
+    </button>
+  `).join("");
+
+  return `
+    <div class="live-adjust-board" data-live-adjust-board>
+      <input type="hidden" name="lineupPositions" value="${escapeAttr(JSON.stringify(livePositions))}" data-live-positions-payload>
+      <section class="live-adjust-pitch-panel">
+        <h4>${escapeHtml(team.shortName || team.name)} em campo</h4>
+        <div class="live-adjust-pitch" data-live-pitch>
+          <div class="pitch-zone pitch-zone-attack" aria-hidden="true"></div>
+          <div class="pitch-zone pitch-zone-midfield" aria-hidden="true"></div>
+          <div class="pitch-zone pitch-zone-defense" aria-hidden="true"></div>
+          ${playerNodes}
+        </div>
+      </section>
+      <section class="live-adjust-bench-panel">
+        <div class="live-adjust-bench-title">
+          <h4>Banco relacionado</h4>
+          <span data-live-adjust-status>Selecione uma troca.</span>
+        </div>
+        <div class="live-adjust-reserves">
+          ${reserveNodes || "<p>Sem banco relacionado.</p>"}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function bindLiveAdjustmentBoard(formElement) {
+  if (!formElement) {
+    return;
+  }
+  const rows = Array.from(formElement.querySelectorAll(".substitution-row"));
+  const fieldButtons = Array.from(formElement.querySelectorAll("[data-live-out-id]"));
+  const reserveButtons = Array.from(formElement.querySelectorAll("[data-live-in-id]"));
+  const status = formElement.querySelector("[data-live-adjust-status]");
+  const pitch = formElement.querySelector("[data-live-pitch]");
+  const positionsInput = formElement.querySelector("[data-live-positions-payload]");
+  let livePositions = {};
+  try {
+    livePositions = normalizeClientLineupPositions(JSON.parse(positionsInput?.value || "{}"));
+  } catch {
+    livePositions = {};
+  }
+  const writeLivePositions = () => {
+    if (positionsInput) {
+      positionsInput.value = JSON.stringify(livePositions);
+    }
+  };
+  const updateLiveFieldPosition = (button, point) => {
+    const player = { position: button.dataset.livePlayerPosition || "" };
+    const normalized = normalizePitchPosition(player, point.x, point.y);
+    livePositions[button.dataset.liveOutId] = normalized;
+    button.style.setProperty("--x", `${normalized.x}%`);
+    button.style.setProperty("--y", `${normalized.y}%`);
+    button.classList.toggle("is-out-of-position", playerOutOfPitchZone(player, normalized));
+    writeLivePositions();
+  };
+  if (pitch) {
+    fieldButtons.forEach((button) => {
+      const playerId = button.dataset.liveOutId;
+      if (!playerId || button.dataset.livePlayerPosition === "GOL") {
+        return;
+      }
+      button.addEventListener("dragstart", (event) => {
+        event.dataTransfer?.setData("text/plain", playerId);
+      });
+      button.addEventListener("pointerdown", (event) => {
+        if (event.button !== undefined && event.button !== 0) {
+          return;
+        }
+        const startX = event.clientX;
+        const startY = event.clientY;
+        let moved = false;
+        button.classList.add("is-dragging");
+        const move = (moveEvent) => {
+          moveEvent.preventDefault();
+          if (Math.abs(moveEvent.clientX - startX) > 3 || Math.abs(moveEvent.clientY - startY) > 3) {
+            moved = true;
+          }
+          updateLiveFieldPosition(button, pitchPointFromEvent(moveEvent, pitch));
+        };
+        const up = (upEvent) => {
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          button.classList.remove("is-dragging");
+          if (moved) {
+            updateLiveFieldPosition(button, pitchPointFromEvent(upEvent, pitch));
+            button.dataset.wasLiveDrag = "1";
+            window.setTimeout(() => {
+              button.dataset.wasLiveDrag = "";
+            }, 180);
+          }
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up, { once: true });
+      });
+    });
+  }
+  if (!rows.length) {
+    return;
+  }
+  let activeRow = rows[0];
+
+  const rowSelect = (row, name) => row?.querySelector(`select[name="${name}"]`);
+  const selectRow = (row) => {
+    activeRow = row || rows[0];
+    rows.forEach((item) => item.classList.toggle("is-active", item === activeRow));
+  };
+  const firstAvailableRow = (fieldName) => rows.find((row) => !rowSelect(row, fieldName)?.value) || rows[0];
+  const selectedValues = (name) => new Set(rows.map((row) => rowSelect(row, name)?.value).filter(Boolean));
+
+  const syncBoardState = () => {
+    const usedOut = selectedValues("outId");
+    const usedIn = selectedValues("inId");
+    fieldButtons.forEach((button) => {
+      const selected = usedOut.has(button.dataset.liveOutId);
+      button.classList.toggle("is-selected", selected);
+      button.classList.toggle("is-active", rowSelect(activeRow, "outId")?.value === button.dataset.liveOutId);
+    });
+    reserveButtons.forEach((button) => {
+      const selected = usedIn.has(button.dataset.liveInId);
+      button.classList.toggle("is-selected", selected);
+      button.classList.toggle("is-active", rowSelect(activeRow, "inId")?.value === button.dataset.liveInId);
+    });
+    if (status) {
+      const outText = rowSelect(activeRow, "outId")?.selectedOptions?.[0]?.textContent || "Sem troca";
+      const inText = rowSelect(activeRow, "inId")?.selectedOptions?.[0]?.textContent || "Escolha";
+      status.textContent = `${outText} -> ${inText}`;
+    }
+  };
+
+  rows.forEach((row) => {
+    row.addEventListener("click", () => {
+      selectRow(row);
+      syncBoardState();
+    });
+    row.querySelectorAll("select").forEach((select) => {
+      select.addEventListener("change", () => {
+        selectRow(row);
+        syncBoardState();
+      });
+    });
+  });
+
+  fieldButtons.forEach((button) => {
+    button.addEventListener("click", (event) => {
+      if (button.dataset.wasLiveDrag === "1") {
+        event.preventDefault();
+        button.dataset.wasLiveDrag = "";
+        return;
+      }
+      const row = rowSelect(activeRow, "outId")?.value ? firstAvailableRow("outId") : activeRow;
+      selectRow(row);
+      const outSelect = rowSelect(activeRow, "outId");
+      if (outSelect) {
+        outSelect.value = button.dataset.liveOutId || "";
+      }
+      syncBoardState();
+    });
+  });
+
+  reserveButtons.forEach((button) => {
+    button.addEventListener("click", () => {
+      const currentIn = rowSelect(activeRow, "inId")?.value;
+      const usedIn = selectedValues("inId");
+      if (usedIn.has(button.dataset.liveInId) && currentIn !== button.dataset.liveInId) {
+        if (status) {
+          status.textContent = "Reserva ja escolhido em outra troca.";
+        }
+        return;
+      }
+      if (!rowSelect(activeRow, "outId")?.value) {
+        const rowWithOut = rows.find((row) => rowSelect(row, "outId")?.value && !rowSelect(row, "inId")?.value);
+        if (rowWithOut) {
+          selectRow(rowWithOut);
+        }
+      }
+      if (!rowSelect(activeRow, "outId")?.value) {
+        if (status) {
+          status.textContent = "Escolha primeiro quem sai.";
+        }
+        return;
+      }
+      const inSelect = rowSelect(activeRow, "inId");
+      if (inSelect) {
+        inSelect.value = button.dataset.liveInId || "";
+      }
+      syncBoardState();
+    });
+  });
+
+  selectRow(activeRow);
+  syncBoardState();
 }
 
 function lineupInspectionList(team, manager) {
@@ -3569,9 +4116,6 @@ function matchBenchPlayers(team, manager, lineupPlayersList = []) {
     .filter((player) => player && !lineupIds.has(player.id) && clientPlayerAvailable(player));
   if (bench.length) {
     return bench.slice(0, 12);
-  }
-  if (state?.phase === "live" || state?.phase === "halftime") {
-    return [];
   }
   return team.squad
     .filter((player) => !lineupIds.has(player.id) && clientPlayerAvailable(player))
@@ -3898,11 +4442,13 @@ function onlineSettingsForm(editable = false) {
         ${timeNumber("resultsSeconds", "Resultados", settings.resultsSeconds, editable)}
         ${timeNumber("tacticalPauseSeconds", "Pausa tecnica", settings.tacticalPauseSeconds, editable)}
         ${timeNumber("marketSeconds", "Tempo da janela", settings.marketSeconds, editable)}
-        <label class="time-number">
-          <span>Janelas por temporada<em>${Number(settings.transferWindowCount || 4)}</em></span>
-          <input type="number" name="transferWindowCount" min="1" max="8" step="1" value="${Number(settings.transferWindowCount || 4)}" ${disabled} />
-          <small>janelas</small>
-        </label>
+        ${settings.marketMode === "free" ? "" : `
+          <label class="time-number">
+            <span>Janelas por temporada<em>${Number(settings.transferWindowCount || 3)}</em></span>
+            <input type="number" name="transferWindowCount" min="1" max="8" step="1" value="${Number(settings.transferWindowCount || 3)}" ${disabled} />
+            <small>janelas</small>
+          </label>
+        `}
       </div>
       <div class="form-row">
         <label>
@@ -4495,28 +5041,31 @@ function selectedLineup(team) {
 }
 
 function preferredLineup(team, formation = "433", preferredIds = []) {
-  const desiredRoles = formationSlots(formation).map(([label]) => slotRoleFromLabel(label));
+  const desiredSlots = formationSlots(formation).map(([label]) => ({
+    label,
+    role: slotRoleFromLabel(label)
+  }));
   const used = new Set();
   const result = [];
   const preferredPlayers = preferredIds
     .map((id) => team?.squad?.find((player) => player.id === id))
     .filter(Boolean);
-  for (const role of desiredRoles) {
-    const preferred = preferredPlayers.find((player) => !used.has(player.id) && playerRole(player.position) === role);
+  for (const slot of desiredSlots) {
+    const preferred = preferredPlayers.find((player) => !used.has(player.id) && playerFitsFormationSlot(player, slot.label, slot.role));
     if (preferred) {
       used.add(preferred.id);
       result.push(preferred.id);
       continue;
     }
-    const player = [...(team?.squad || [])]
-      .filter((item) => playerRole(item.position) === role && !used.has(item.id) && clientPlayerAvailable(item))
-      .sort((a, b) => (b.quality + (b.starter ? 3 : 0)) - (a.quality + (a.starter ? 3 : 0)))[0];
+    const availableSlotPlayers = preferredFormationCandidates(team, slot.label, slot.role, used);
+    const player = availableSlotPlayers
+      .sort((a, b) => formationSlotScore(b, slot.label) - formationSlotScore(a, slot.label))[0];
     if (player) {
       used.add(player.id);
       result.push(player.id);
     }
   }
-  for (const player of [...(team?.squad || [])].filter(clientPlayerAvailable).sort((a, b) => (b.quality + (b.starter ? 3 : 0)) - (a.quality + (a.starter ? 3 : 0)))) {
+  for (const player of [...(team?.squad || [])].filter(clientPlayerAvailable).sort((a, b) => formationSlotScore(b, playerRole(b.position)) - formationSlotScore(a, playerRole(a.position)))) {
     if (result.length >= 11) break;
     if (!used.has(player.id)) {
       used.add(player.id);
@@ -4524,6 +5073,29 @@ function preferredLineup(team, formation = "433", preferredIds = []) {
     }
   }
   return result.slice(0, 11);
+}
+
+function playerFitsFormationSlot(player, slotLabel, role) {
+  if (!player || playerRole(player.position) !== role) {
+    return false;
+  }
+  return true;
+}
+
+function preferredFormationCandidates(team, slotLabel, role, used) {
+  const candidates = [...(team?.squad || [])]
+    .filter((item) => playerFitsFormationSlot(item, slotLabel, role) && !used.has(item.id) && clientPlayerAvailable(item));
+  if (slotLabel === "LD" || slotLabel === "LE") {
+    const exactSide = candidates.filter((item) => item.position === slotLabel);
+    return exactSide.length ? exactSide : candidates;
+  }
+  return candidates;
+}
+
+function formationSlotScore(player, slotLabel) {
+  const exactPositionBonus = player?.position === slotLabel ? 0.4 : 0;
+  const starterTieBreaker = player?.starter ? 0.1 : 0;
+  return Number(player?.quality || 0) + exactPositionBonus + starterTieBreaker;
 }
 
 function clientPlayerAvailable(player) {
@@ -5902,9 +6474,22 @@ function loadSessions() {
   }
 }
 
+function loadSavedTactics() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(savedTacticsStorageKey) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 function saveSessions() {
   localStorage.setItem(storageKey, JSON.stringify(sessions));
   renderResumePanel();
+}
+
+function persistSavedTactics() {
+  localStorage.setItem(savedTacticsStorageKey, JSON.stringify(savedTacticsByTeam));
 }
 
 function formatTime(value) {

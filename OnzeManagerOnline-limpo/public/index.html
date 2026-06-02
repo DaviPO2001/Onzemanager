@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Onze Manager Online</title>
-    <link rel="stylesheet" href="/styles.css?v=20260531-transfer-windows" />
+    <link rel="stylesheet" href="/styles.css?v=20260601-online-ready-layout" />
   </head>
   <body>
     <main class="app-shell">
@@ -137,6 +137,10 @@
                     <option value="free">Mercado livre</option>
                   </select>
                 </label>
+                <label data-transfer-window-count>
+                  Janelas de transferencia por temporada
+                  <input type="number" name="transferWindowCount" min="1" max="8" step="1" value="3" />
+                </label>
               </section>
             </div>
             <div class="initial-actions">
@@ -263,6 +267,6 @@
       <span class="swatch"></span>
     </template>
 
-    <script src="/client.js?v=20260531-transfer-windows" type="module"></script>
+    <script src="/client.js?v=20260601-online-ready-layout" type="module"></script>
   </body>
 </html>

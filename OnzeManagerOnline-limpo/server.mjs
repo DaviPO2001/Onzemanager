@@ -27,7 +27,7 @@ const defaultTimings = {
   resultsSeconds: 60,
   tacticalPauseSeconds: 30,
   marketSeconds: 180,
-  transferWindowCount: 4,
+  transferWindowCount: 3,
   pauseCount: 3,
   matchSpeed: "normal"
 };
@@ -5949,7 +5949,7 @@ async function handleApi(req, res, url) {
       manager.adjustReady = true;
       pushLog(room, `${manager.managerName} confirmou os ajustes de intervalo.`);
       changed = true;
-      if (allManagers(room, (item) => item.adjustReady)) {
+      if (allActiveFixtureHumansReady(room, (item) => item.adjustReady)) {
         beginSecondHalf(room);
       }
     } else if (parts[3] === "market-ready") {
@@ -6997,7 +6997,7 @@ function completeSetup(room) {
 function beginHalftime(room) {
   beginPhase(room, "halftime");
   pushLog(room, `Rodada ${room.currentRound}: intervalo aberto apos o primeiro tempo.`);
-  if (phaseDuration(room, "halftime") === 0 || allManagers(room, (manager) => manager.adjustReady)) {
+  if (phaseDuration(room, "halftime") === 0 || allActiveFixtureHumansReady(room, (manager) => manager.adjustReady)) {
     beginSecondHalf(room);
   }
 }
@@ -12711,6 +12711,12 @@ function allManagers(room, predicate) {
   return room.managers.length > 0 && room.managers.every(predicate);
 }
 
+function allActiveFixtureHumansReady(room, predicate) {
+  const activeIds = currentFixtureManagerIds(room);
+  const managers = humanManagers(room).filter((manager) => manager.teamId && activeIds.has(manager.id));
+  return managers.length === 0 || managers.every(predicate);
+}
+
 function allHumans(room, predicate) {
   const humans = humanManagers(room);
   return humans.length > 0 && humans.every(predicate);
@@ -12734,26 +12740,28 @@ function transferWindowRounds(room) {
     return [];
   }
   const totalRounds = Math.max(1, Number(room.fixtures?.length || room.totalRounds || 1));
-  const windowCount = clamp(Math.round(Number(settings.transferWindowCount || defaultTimings.transferWindowCount)), 1, Math.min(8, totalRounds));
+  const firstRound = totalRounds <= 2 ? totalRounds : Math.max(2, Math.ceil(totalRounds * 0.12));
+  const availableRounds = Math.max(1, totalRounds - firstRound + 1);
+  const windowCount = clamp(
+    Math.round(Number(settings.transferWindowCount || defaultTimings.transferWindowCount)),
+    1,
+    Math.min(8, availableRounds)
+  );
+  const lastRound = Math.max(firstRound, Math.min(totalRounds, Math.floor(totalRounds * 0.92)));
   const rounds = new Set();
 
   if (windowCount === 1) {
-    rounds.add(1);
+    rounds.add(firstRound);
   } else {
-    const earlyCount = Math.ceil(windowCount / 2);
-    const lateCount = windowCount - earlyCount;
-    const earlyEnd = Math.max(1, Math.min(totalRounds, Math.floor(totalRounds * 0.35)));
-    const lateStart = Math.max(1, Math.min(totalRounds, Math.ceil(totalRounds * 0.65)));
-    addTransferWindowSpread(rounds, earlyCount, 1, earlyEnd);
-    addTransferWindowSpread(rounds, lateCount, lateStart, totalRounds);
+    for (let index = 0; index < windowCount; index += 1) {
+      const ratio = index / Math.max(1, windowCount - 1);
+      rounds.add(clamp(Math.round(firstRound + (lastRound - firstRound) * ratio), firstRound, lastRound));
+    }
   }
 
   let fallbackIndex = 0;
   while (rounds.size < windowCount && fallbackIndex < totalRounds * 2) {
-    const round = windowCount === 1
-      ? 1
-      : Math.round(1 + (fallbackIndex * (totalRounds - 1)) / Math.max(1, windowCount - 1));
-    rounds.add(clamp(round, 1, totalRounds));
+    rounds.add(clamp(firstRound + fallbackIndex, firstRound, totalRounds));
     fallbackIndex += 1;
   }
 

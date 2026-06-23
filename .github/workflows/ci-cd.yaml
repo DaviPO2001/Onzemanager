@@ -1,0 +1,30 @@
+name: CI-CD
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "OnzeManagerOnline-limpo/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout codigo
+        uses: actions/checkout@v4
+
+      - name: Login DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USER }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build da imagem Docker
+        run: docker build -t davipo2001/onzemanager:latest ./OnzeManagerOnline-limpo
+
+      - name: Push para o DockerHub
+        run: docker push davipo2001/onzemanager:latest

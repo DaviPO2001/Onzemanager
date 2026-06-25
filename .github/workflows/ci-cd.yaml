@@ -6,9 +6,11 @@ on:
       - master
     paths:
       - "OnzeManagerOnline-limpo/**"
+env:
+  IMAGE_TAG: ${{ github.sha }}
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-backend:
@@ -23,8 +25,23 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USER }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build da imagem Docker
-        run: docker build -t davipo2001/onzemanager:latest ./OnzeManagerOnline-limpo
+      - name: Build da imagem
+        run: docker build -t davipo2001/onzemanager:${IMAGE_TAG} ./OnzeManagerOnline-limpo
 
       - name: Push para o DockerHub
-        run: docker push davipo2001/onzemanager:latest
+        run: docker push davipo2001/onzemanager:${IMAGE_TAG}
+
+      - name: alterando a imagem nos manifestos Kubernetes
+        run: |
+          sed -i "s|image:.*|image: davipo2001/onzemanager:${IMAGE_TAG}|g" kubernetes/deployment.yaml
+
+      - name: Commit e push da alteração
+        run: |
+          git config --global user.email "github-actions@github.com"
+          git config --global user.name "github-actions"
+
+          git add kubernetes/deployment.yaml
+
+          git commit -m "Atualizando a imagem onzemanager ${IMAGE_TAG} [skip ci]" || echo "sem alterações"
+
+          git push origin master

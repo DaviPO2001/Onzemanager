@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: onzemanager
-          image: davipo2001/onzemanager:afbe20f12697751c3261c4b788140f2c63d55298
+          image: davipo2001/onzemanager:c98b609a35d24fea009e13702f325b4989c7c707
           ports:
             - containerPort: 4178
           resources:

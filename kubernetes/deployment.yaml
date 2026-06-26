@@ -22,7 +22,7 @@ spec:
         - name: onzemanager
           image: davipo2001/onzemanager:afbe20f12697751c3261c4b788140f2c63d55298
           ports:
-            - containerPort: 3000
+            - containerPort: 4178
           resources:
             requests:
               memory: "500Mi"
@@ -36,6 +36,7 @@ kind: HorizontalPodAutoscaler
 
 metadata:
   name: onzemanager-hpa
+  namespace: default
 
 spec:
   scaleTargetRef:
@@ -53,3 +54,43 @@ spec:
       target:
         type: Utilization
         averageUtilization: 70
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: onzemanager-svc
+  namespace: default
+spec:
+  selector:
+    app: onzemanager
+  ports:
+    - port: 80
+      targetPort: 4178
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: onzemanager-ingress
+  namespace: default
+spec:
+  rules:
+    - host: onzemanager.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: onzemanager-svc
+                port:
+                  number: 80
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: onzemanager-svc
+                port:
+                  number: 80

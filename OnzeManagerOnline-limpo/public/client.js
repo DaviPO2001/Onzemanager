@@ -329,11 +329,32 @@ async function connect(code, managerId) {
     const data = await api(`/api/rooms/${code}/join`, { managerId });
     enterRoom(data.room.code, data.managerId, data.room);
   } catch (error) {
+    if (handleMissingSession(error, code)) {
+      return;
+    }
     showError(error.message);
     active = null;
     sessions.active = null;
     saveSessions();
     renderEmpty();
+  }
+}
+
+async function resumeSavedGame(code, managerId) {
+  if (!isLocalStoredSession(code)) {
+    await connect(code, managerId);
+    return;
+  }
+
+  try {
+    const view = encodeURIComponent(localScreen || "");
+    const data = await fetchJson(`/api/rooms/${code}/state?managerId=${encodeURIComponent(managerId)}&view=${view}`);
+    enterRoom(data.room.code, managerId, data.room);
+  } catch (error) {
+    if (handleMissingSession(error, code)) {
+      return;
+    }
+    showError(error.message);
   }
 }
 
@@ -370,6 +391,9 @@ async function refreshState() {
       updateClock();
     }
   } catch (error) {
+    if (handleMissingSession(error, active.code)) {
+      return;
+    }
     showError(error.message);
   }
 }
@@ -6266,6 +6290,9 @@ async function postAction(action, payload) {
     render();
     return true;
   } catch (error) {
+    if (handleMissingSession(error, state?.code)) {
+      return false;
+    }
     showError(error.message);
     return false;
   }
@@ -6284,6 +6311,9 @@ async function saveGame() {
     render();
     showNotice("Jogo salvo.");
   } catch (error) {
+    if (handleMissingSession(error, state?.code)) {
+      return;
+    }
     showError(error.message);
   }
 }
@@ -6305,9 +6335,45 @@ async function fetchJson(url) {
 async function parseResponse(response) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || "Falha de comunicacao.");
+    const error = new Error(data.error || "Falha de comunicacao.");
+    error.status = response.status;
+    error.data = data;
+    throw error;
   }
   return data;
+}
+
+function isLocalStoredSession(code) {
+  const mode = sessions.rooms?.[code]?.mode || state?.settings?.mode || "";
+  return mode === "local" || mode === "solo";
+}
+
+function handleMissingSession(error, code) {
+  if (Number(error?.status) !== 404 || !String(error?.message || "").toLowerCase().includes("sala nao encontrada")) {
+    return false;
+  }
+
+  const missingCode = code || active?.code || state?.code || "";
+  const local = isLocalStoredSession(missingCode);
+  clearTimeout(pollTimer);
+  clearInterval(clockTimer);
+  if (missingCode && sessions.rooms) {
+    delete sessions.rooms[missingCode];
+  }
+  if (!missingCode || sessions.active?.code === missingCode) {
+    sessions.active = null;
+    active = null;
+  }
+  state = null;
+  hasUnsavedChanges = false;
+  selectedTeamId = "";
+  saveSessions();
+  renderEmpty();
+  showError(local
+    ? "Carreira local nao encontrada. Inicie uma nova carreira local ou retome outro save."
+    : "Sala online nao encontrada. Entre novamente pelo codigo."
+  );
+  return true;
 }
 
 function updateClock() {
@@ -6440,7 +6506,7 @@ function renderResumePanel() {
       const code = button.dataset.resume;
       const managerId = sessions.rooms?.[code]?.managerId;
       if (managerId) {
-        connect(code, managerId);
+        resumeSavedGame(code, managerId);
       }
     });
   });

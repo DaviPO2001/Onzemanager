@@ -5250,6 +5250,10 @@ const contentTypes = {
   ".ico": "image/x-icon"
 };
 
+const logLevels = { debug: 10, info: 20, warn: 30, error: 40 };
+const configuredLogLevel = String(process.env.LOG_LEVEL || "info").toLowerCase();
+const activeLogLevel = logLevels[configuredLogLevel] || logLevels.info;
+
 for (const team of teams) {
   rebalanceSquadToTeamStrength(team);
 }
@@ -5260,8 +5264,10 @@ await loadEditorData();
 await loadRooms();
 
 const server = createServer(async (req, res) => {
+  let url = null;
   try {
-    const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+    attachRequestLogger(req, res, url);
 
     if (url.pathname.startsWith("/api/")) {
       await handleApi(req, res, url);
@@ -5270,8 +5276,16 @@ const server = createServer(async (req, res) => {
 
     await serveStatic(req, res, url);
   } catch (error) {
-    console.error(error);
-    sendJson(res, 500, { error: "Erro interno do servidor." });
+    logError("request_unhandled_error", error, {
+      requestId: req.requestId,
+      method: req.method,
+      path: url?.pathname || req.url || ""
+    });
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: "Erro interno do servidor." });
+    } else {
+      res.destroy(error);
+    }
   }
 });
 
@@ -5286,7 +5300,14 @@ server.on("error", (error) => {
 
 server.listen(activePort, () => {
   const localUrl = `http://127.0.0.1:${activePort}`;
-  console.log(`Onze Manager Online rodando em ${localUrl}`);
+  logInfo("server_started", {
+    message: `Onze Manager Online rodando em ${localUrl}`,
+    url: localUrl,
+    port: activePort,
+    runtimeDir,
+    publicDir,
+    saveDir
+  });
   if (process.pkg || process.env.OPEN_BROWSER === "1") {
     openBrowser(localUrl);
   }
@@ -5302,6 +5323,94 @@ function openBrowser(url) {
     windowsHide: true
   });
   child.unref();
+}
+
+function attachRequestLogger(req, res, url) {
+  const startedAt = Date.now();
+  const requestId = `req_${randomBytes(6).toString("hex")}`;
+  req.requestId = requestId;
+  logDebug("http_request_started", {
+    requestId,
+    method: req.method || "GET",
+    path: url.pathname,
+    queryKeys: [...url.searchParams.keys()],
+    roomCode: roomCodeFromPath(url.pathname),
+    clientIp: requestClientIp(req),
+    userAgent: safeLogText(req.headers["user-agent"], 160)
+  });
+
+  res.on("finish", () => {
+    const status = Number(res.statusCode || 0);
+    const level = status >= 500 ? "error" : status >= 400 ? "warn" : "info";
+    writeLog(level, "http_request_completed", {
+      requestId,
+      method: req.method || "GET",
+      path: url.pathname,
+      roomCode: roomCodeFromPath(url.pathname),
+      status,
+      durationMs: Date.now() - startedAt,
+      contentType: safeLogText(res.logContentType || res.getHeader("content-type"), 80),
+      error: status >= 400 ? safeLogText(res.errorMessage, 300) : ""
+    });
+  });
+}
+
+function logDebug(event, details = {}) {
+  writeLog("debug", event, details);
+}
+
+function logInfo(event, details = {}) {
+  writeLog("info", event, details);
+}
+
+function logWarn(event, details = {}) {
+  writeLog("warn", event, details);
+}
+
+function logError(event, error, details = {}) {
+  writeLog("error", event, {
+    ...details,
+    errorName: error?.name || "Error",
+    errorMessage: error?.message || String(error || ""),
+    stack: safeLogText(error?.stack, 2000)
+  });
+}
+
+function writeLog(level, event, details = {}) {
+  if ((logLevels[level] || logLevels.info) < activeLogLevel) {
+    return;
+  }
+  const entry = {
+    ts: new Date().toISOString(),
+    level,
+    event,
+    ...details
+  };
+  const line = JSON.stringify(entry);
+  if (level === "error") {
+    console.error(line);
+  } else if (level === "warn") {
+    console.warn(line);
+  } else {
+    console.log(line);
+  }
+}
+
+function requestClientIp(req) {
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return forwarded || String(req.headers["x-real-ip"] || req.socket?.remoteAddress || "");
+}
+
+function roomCodeFromPath(pathname) {
+  const match = String(pathname || "").match(/^\/api\/rooms\/([^/]+)/);
+  return match ? match[1].toUpperCase() : "";
+}
+
+function safeLogText(value, limit = 200) {
+  if (value === undefined || value === null) {
+    return "";
+  }
+  return String(value).replace(/[\u0000-\u001f\u007f]/g, "").slice(0, limit);
 }
 
 function findOnlineMirrorExecutable() {
@@ -5676,6 +5785,15 @@ async function handleApi(req, res, url) {
     pushLog(room, `${managerName} criou a sala ${code}.`);
     rooms.set(code, room);
     await saveRoom(room);
+    logInfo("room_created", {
+      requestId: req.requestId,
+      code,
+      mode: "online",
+      managerId,
+      maxPlayers,
+      saveName,
+      activeRooms: rooms.size
+    });
     sendJson(res, 201, { managerId, room: publicRoom(room, managerId) });
     return;
   }
@@ -5738,6 +5856,17 @@ async function handleApi(req, res, url) {
     beginPhase(room, "setup");
     rooms.set(code, room);
     await saveRoom(room);
+    logInfo("local_career_created", {
+      requestId: req.requestId,
+      code,
+      mode: "local",
+      managerId,
+      saveName,
+      matchSpeed: room.settings.matchSpeed,
+      seasonStart: room.settings.seasonStart,
+      marketMode: room.settings.marketMode,
+      activeRooms: rooms.size
+    });
     sendJson(res, 201, { managerId, room: publicRoom(room, managerId) });
     return;
   }
@@ -5747,6 +5876,13 @@ async function handleApi(req, res, url) {
     const room = rooms.get(code);
 
     if (!room) {
+      logWarn("room_not_found", {
+        requestId: req.requestId,
+        code,
+        method,
+        action: parts[3] || "",
+        activeRooms: rooms.size
+      });
       sendJson(res, 404, { error: "Sala nao encontrada." });
       return;
     }
@@ -5779,6 +5915,13 @@ async function handleApi(req, res, url) {
         if (changed) {
           await saveRoom(room);
         }
+        logInfo("room_rejoined", {
+          requestId: req.requestId,
+          code,
+          mode: room.settings?.mode || "",
+          managerId: body.managerId,
+          phase: room.phase
+        });
         sendJson(res, 200, { managerId: body.managerId, room: publicRoom(room, body.managerId) });
         return;
       }
@@ -5804,12 +5947,27 @@ async function handleApi(req, res, url) {
       room.managers.push(newManager(newId, name, now));
       pushLog(room, `${name} entrou na sala.`);
       await saveRoom(room);
+      logInfo("room_joined", {
+        requestId: req.requestId,
+        code,
+        mode: room.settings?.mode || "",
+        managerId: newId,
+        players: humanManagers(room).length,
+        maxPlayers: room.settings.maxPlayers
+      });
       sendJson(res, 200, { managerId: newId, room: publicRoom(room, newId) });
       return;
     }
 
     const manager = requireManager(room, managerId);
     if (!manager) {
+      logWarn("room_manager_rejected", {
+        requestId: req.requestId,
+        code,
+        managerId: managerId || "",
+        action: parts[3] || "",
+        phase: room.phase
+      });
       sendJson(res, 403, { error: "Jogador nao reconhecido nesta sala." });
       return;
     }
@@ -5831,6 +5989,13 @@ async function handleApi(req, res, url) {
         room.requiredManagerIds = humanManagers(room).map((item) => item.id);
         beginPhase(room, "setup");
         pushLog(room, "A escolha de times comecou.");
+        logInfo("room_setup_started", {
+          requestId: req.requestId,
+          code,
+          mode: room.settings?.mode || "",
+          managerId,
+          players: humanManagers(room).length
+        });
         changed = true;
       } else if (room.phase === "setup") {
         if (!isLocalRoom(room) && !allHumans(room, (item) => item.ready && item.teamId && item.coachName)) {
@@ -5839,6 +6004,14 @@ async function handleApi(req, res, url) {
         }
         completeSetup(room);
         pushLog(room, "O dono iniciou a temporada com todos prontos.");
+        logInfo("season_started", {
+          requestId: req.requestId,
+          code,
+          mode: room.settings?.mode || "",
+          managerId,
+          round: room.currentRound,
+          fixtures: room.fixtures.length
+        });
         changed = true;
       } else {
         sendJson(res, 409, { error: "A sala ja foi iniciada." });
@@ -5856,6 +6029,15 @@ async function handleApi(req, res, url) {
         room.phaseEndsAt = Date.now() + phaseDuration(room, room.phase) * 1000;
       }
       pushLog(room, "As opcoes da partida foram atualizadas.");
+      logInfo("room_settings_updated", {
+        requestId: req.requestId,
+        code,
+        mode: room.settings?.mode || "",
+        managerId,
+        phase: room.phase,
+        matchSpeed: room.settings.matchSpeed,
+        marketMode: room.settings.marketMode
+      });
       changed = true;
     } else if (parts[3] === "select") {
       if (room.phase !== "setup") {
@@ -5897,9 +6079,26 @@ async function handleApi(req, res, url) {
         priority: "normal"
       });
       pushLog(room, `${manager.managerName} escolheu ${team.name} com metas: ${competitionGoalsSummary(room, manager, team)}.`);
+      logInfo("team_selected", {
+        requestId: req.requestId,
+        code,
+        mode: room.settings?.mode || "",
+        managerId,
+        teamId,
+        teamName: team.name,
+        phase: room.phase
+      });
       changed = true;
       if (isLocalRoom(room)) {
         completeSetup(room);
+        logInfo("local_career_setup_completed", {
+          requestId: req.requestId,
+          code,
+          managerId,
+          teamId,
+          round: room.currentRound,
+          fixtures: room.fixtures.length
+        });
       }
     } else if (parts[3] === "plan") {
       if (room.phase !== "planning") {
@@ -5918,9 +6117,25 @@ async function handleApi(req, res, url) {
       manager.penaltyTakerId = normalizePenaltyTaker(manager, body.penaltyTakerId || body.plan?.penaltyTakerId || "");
       manager.ready = true;
       pushLog(room, `${manager.managerName} enviou o plano da rodada ${room.currentRound}.`);
+      logInfo("match_plan_submitted", {
+        requestId: req.requestId,
+        code,
+        mode: room.settings?.mode || "",
+        managerId,
+        teamId: manager.teamId,
+        round: room.currentRound,
+        formation: manager.plan?.formation || ""
+      });
       changed = true;
       if (allManagers(room, (item) => item.ready)) {
         beginLiveRound(room);
+        logInfo("live_round_started", {
+          requestId: req.requestId,
+          code,
+          mode: room.settings?.mode || "",
+          round: room.currentRound,
+          matches: room.liveRound?.matches?.length || 0
+        });
       }
     } else if (parts[3] === "halftime") {
       if (room.phase !== "halftime") {
@@ -5985,6 +6200,14 @@ async function handleApi(req, res, url) {
     } else if (parts[3] === "save") {
       room.manualSavedAt = new Date().toISOString();
       pushLog(room, `${manager.managerName} salvou o jogo manualmente.`);
+      logInfo("room_saved_manually", {
+        requestId: req.requestId,
+        code,
+        mode: room.settings?.mode || "",
+        managerId,
+        phase: room.phase,
+        round: room.currentRound
+      });
       changed = true;
     } else if (parts[3] === "job") {
       if (room.phase === "live" || room.phase === "setup" || room.phase === "lobby") {
@@ -6267,6 +6490,7 @@ async function serveStatic(req, res, url) {
 
   const resolved = normalize(join(publicDir, pathname));
   if (!resolved.startsWith(publicDir)) {
+    res.logContentType = "text/plain; charset=utf-8";
     res.writeHead(403);
     res.end("Forbidden");
     return;
@@ -6277,11 +6501,13 @@ async function serveStatic(req, res, url) {
 
   stream.on("error", () => {
     const fallback = createReadStream(join(publicDir, "index.html"));
+    res.logContentType = contentTypes[".html"];
     res.writeHead(200, { "content-type": contentTypes[".html"] });
     fallback.pipe(res);
   });
 
   stream.on("open", () => {
+    res.logContentType = contentTypes[ext] || "application/octet-stream";
     res.writeHead(200, {
       "content-type": contentTypes[ext] || "application/octet-stream",
       "cache-control": "no-store"
@@ -13003,6 +13229,8 @@ async function readJson(req) {
 }
 
 function sendJson(res, status, payload) {
+  res.errorMessage = payload?.error || "";
+  res.logContentType = "application/json; charset=utf-8";
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store"

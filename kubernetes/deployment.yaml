@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: onzemanager
-          image: davipo2001/onzemanager:fb3cd43f362d7c0704cd0f12defc06483d7dd286
+          image: davipo2001/onzemanager:df1c68700a9d5cbeb010ab31325fd5c1fba13223
           env:
             - name: DD_SERVICE
               value: onzemanager

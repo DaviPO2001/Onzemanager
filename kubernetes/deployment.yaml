@@ -21,6 +21,17 @@ spec:
       containers:
         - name: onzemanager
           image: davipo2001/onzemanager:fb3cd43f362d7c0704cd0f12defc06483d7dd286
+          env:
+            - name: DD_SERVICE
+              value: onzemanager
+            - name: DD_ENV
+              value: production
+            - name: DD_LOGS_INJECTION
+              value: "true"
+            - name: DD_RUNTIME_METRICS_ENABLED
+              value: "true"
+            - name: DD_TRACE_STARTUP_LOGS
+              value: "true"
           ports:
             - containerPort: 4178
           resources:

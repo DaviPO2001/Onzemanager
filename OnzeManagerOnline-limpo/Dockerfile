@@ -10,4 +10,4 @@ COPY . .
 
 EXPOSE 4178
 
-CMD ["node", "server.mjs"]
+CMD ["node", "--import", "dd-trace/initialize.mjs", "server.mjs"]
